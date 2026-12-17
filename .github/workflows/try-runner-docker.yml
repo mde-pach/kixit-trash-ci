@@ -1,0 +1,37 @@
+name: try-runner-docker
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  linux-testcontainers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: |
+          cat > tc.py <<'EOF'
+          import time, sqlalchemy
+          from testcontainers.postgres import PostgresContainer
+          t = time.monotonic()
+          with PostgresContainer("postgres:17") as pg:
+              e = sqlalchemy.create_engine(pg.get_connection_url())
+              with e.connect() as c:
+                  print("RESULT testcontainers:", c.execute(sqlalchemy.text("select version()")).scalar().split(",")[0], f"in {time.monotonic()-t:.1f}s")
+          EOF
+          uv run --no-project --with 'testcontainers[postgres]' --with psycopg2-binary --with sqlalchemy python tc.py
+  windows-wsl:
+    runs-on: windows-latest
+    steps:
+      - run: wsl --status; wsl --list --verbose; echo "exit $LASTEXITCODE"
+        continue-on-error: true
+      - run: systeminfo | Select-String -Pattern "Hyper-V|Virtualization"
+        continue-on-error: true
+  macos-intel-colima:
+    runs-on: macos-15-intel
+    steps:
+      - run: sysctl -n machdep.cpu.brand_string; sysctl kern.hv_support || true
+      - run: brew install colima docker && colima start --cpu 2 --memory 4 && docker run --rm postgres:17 postgres --version && echo "RESULT colima OK"
+        timeout-minutes: 10
+        continue-on-error: true
+  macos-arm-hv:
+    runs-on: macos-latest
+    steps:
+      - run: sysctl -n machdep.cpu.brand_string; sysctl kern.hv_support || true
