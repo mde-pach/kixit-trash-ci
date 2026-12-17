@@ -20,7 +20,8 @@ jobs:
           "WSL_IP=$Env:WSL_IP"
       - name: 1 - Windows docker CLI talks to the Linux engine
         shell: bash
-        run: docker version --format 'client {{.Client.Os}} -> server {{.Server.Os}}' && docker run --rm postgres:17 postgres --version && echo "RESULT cli: OK"
+        run: |
+          docker version --format 'client {{.Client.Os}} -> server {{.Server.Os}}' && docker run --rm postgres:17 postgres --version && echo "RESULT cli: OK"
       - name: 2 - declared service (docker run, port published)
         shell: bash
         run: |
