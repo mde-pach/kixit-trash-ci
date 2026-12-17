@@ -27,8 +27,12 @@ jobs:
           echo "$p" | tee bore.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: endpoints, path: "*.txt"}
-      - name: stay up while the clients test
-        run: sleep 240
+      - name: stay up until both clients report done (max 20 min)
+        run: |
+          for i in $(seq 240); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("done-"))] | length')
+            [ "$n" -ge 2 ] && echo "clients done after $((i*5))s" && break; sleep 5
+          done
 
   client:
     strategy:
@@ -44,7 +48,8 @@ jobs:
             id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="endpoints") | .id')
             [ -n "$id" ] && break; sleep 3
           done
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > e.zip && unzip -o -q e.zip && head *.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > e.zip && uv run --no-project python -m zipfile -e e.zip . && head ./*.txt
+          echo "docker on this runner: $(command -v docker || echo NONE)"
       - name: probe script
         run: |
           cat > probe.py <<'EOF'
@@ -74,3 +79,8 @@ jobs:
           $cf access tcp --hostname "$(cat cloudflared.txt)" --url 127.0.0.1:5432 > cfa.log 2>&1 &
           sleep 5
           uv run --no-project --with pg8000 python probe.py 127.0.0.1 5432 cloudflared-localhost
+      - run: echo done > done.txt
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: "done-${{ matrix.os }}", path: done.txt}
