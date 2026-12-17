@@ -63,7 +63,8 @@ jobs:
       - name: direct public IP
         run: uv run --no-project --with pg8000 python probe.py "$(cat direct.txt)" 5432 direct
       - name: bore.pub
-        run: uv run --no-project --with pg8000 python probe.py bore.pub "$(cut -d: -f2 bore.txt)" bore
+        run: |
+          uv run --no-project --with pg8000 python probe.py bore.pub "$(cut -d : -f 2 bore.txt)" bore
       - name: cloudflared, forwarded to localhost:5432 (tests see a local postgres)
         run: |
           case "$RUNNER_OS" in
