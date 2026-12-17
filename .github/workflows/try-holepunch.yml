@@ -1,5 +1,9 @@
 name: try-holepunch
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      peer: {type: choice, options: [windows, macos], default: windows}
+      macos: {type: string, default: macos-latest}
 permissions: {contents: read, actions: read}
 env:
   GH_TOKEN: ${{ github.token }}
@@ -9,9 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: linux, os: ubuntu-latest, peers: "windows,macos"}
-          - {name: windows, os: windows-latest, peers: linux}
-          - {name: macos, os: macos-latest, peers: linux}
+          - {name: linux, os: ubuntu-latest}
+          - {name: peer, os: "${{ inputs.peer == 'windows' && 'windows-latest' || inputs.macos }}"}
     runs-on: ${{ matrix.os }}
     defaults: {run: {shell: bash}}
     steps:
@@ -20,15 +23,15 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: start the probe (learns the public UDP mapping)
         run: |
-          nohup uv run --no-project --python 3.13 python .github/punch.py ${{ matrix.name }} ${{ matrix.peers }} > punch.log 2>&1 &
+          nohup uv run --no-project --python 3.13 python .github/punch.py ${{ matrix.name }} ${{ matrix.name == 'linux' && 'peer' || 'linux' }} > punch.log 2>&1 &
           for i in $(seq 30); do [ -f "ep-${{ matrix.name }}.txt" ] && break; sleep 1; done; cat punch.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "ep-${{ matrix.name }}", path: "ep-${{ matrix.name }}.txt"}
       - name: wait for all three runners, then punch together
         timeout-minutes: 20
         run: |
-          until [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("ep-"))] | length')" = 3 ]; do sleep 3; done
-          for p in linux windows macos; do
+          until [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("ep-"))] | length')" = 2 ]; do sleep 3; done
+          for p in linux peer; do
             [ "$p" = "${{ matrix.name }}" ] && continue
             id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq ".artifacts[] | select(.name==\"ep-$p\") | .id")
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$p.zip"
