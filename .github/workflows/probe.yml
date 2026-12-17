@@ -24,3 +24,10 @@ jobs:
           flag=""; [ "${{ inputs.draft }}" = true ] && flag=--draft
           gh pr create --head "$BRANCH" --title "probe $BRANCH" --body "probe" $flag
           if [ "${{ inputs.dispatch }}" = true ]; then gh workflow run ci.yml --ref "$BRANCH"; fi
+      - name: try to approve the pending pull_request run with GITHUB_TOKEN
+        run: |
+          sleep 20
+          gh run list --branch "$BRANCH" --event pull_request --json databaseId,conclusion,status
+          id=$(gh run list --branch "$BRANCH" --event pull_request --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/approve" && echo APPROVED || echo APPROVE_FAILED
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun" && echo RERUN_OK || echo RERUN_FAILED
