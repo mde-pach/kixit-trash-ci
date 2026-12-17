@@ -1,5 +1,8 @@
 name: try-macos-docker
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      only: {type: string, default: ''}
 permissions: {contents: read, actions: read}
 env:
   GH_TOKEN: ${{ github.token }}
@@ -7,6 +10,7 @@ env:
 jobs:
   # 1. pure-software emulation (QEMU TCG) on Apple Silicon: needs no hypervisor
   arm-qemu-tcg:
+    if: inputs.only == '' || inputs.only == 'arm-qemu-tcg'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -33,6 +37,7 @@ jobs:
 
   # 2. Intel macOS: Apple Virtualization.framework (vz) with prebuilt lima, no brew build
   intel-vz:
+    if: inputs.only == '' || inputs.only == 'intel-vz'
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -58,6 +63,7 @@ jobs:
 
   # 3. does a macOS runner accept an inbound connection from a Linux runner?
   macos-listen:
+    if: inputs.only == '' || inputs.only == 'inbound'
     runs-on: macos-latest
     steps:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -70,6 +76,7 @@ jobs:
           for i in $(seq 100); do [ -s http.log ] && grep -q GET http.log && break; sleep 3; done
           echo "RESULT inbound log on macOS:"; cat http.log
   linux-connects:
+    if: inputs.only == '' || inputs.only == 'inbound'
     runs-on: ubuntu-latest
     steps:
       - run: |
