@@ -1,0 +1,23 @@
+name: tests
+on: pull_request
+permissions: {contents: read, checks: write}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: create the report checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          post() { # name conclusion title file
+            jq -n --arg n "$1" --arg c "$2" --arg t "$3" --arg sha "$SHA" --rawfile s "$4" \
+              '{name:$n, head_sha:$sha, status:"completed", conclusion:$c, output:{title:$t, summary:$s,
+                annotations:[{path:"README.md", start_line:1, end_line:1, annotation_level:"failure",
+                  title:"tests/test_parse.py::test_leaf (3.13)", message:"AssertionError: assert None is <Kind.LEAF: 1>"}]}}' \
+            | gh api "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq '.html_url'
+          }
+          post "report" failure "1 test failed · 1 type error · changed lines 82%" .github/report-demo/fail.md
+          post "report (green example)" success "All passed · changed lines 100% · docs preview ready" .github/report-demo/green.md
