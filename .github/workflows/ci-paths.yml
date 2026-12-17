@@ -1,0 +1,10 @@
+name: ci-paths
+on:
+  pull_request:
+    paths-ignore: ["**.md"]
+permissions: {}
+jobs:
+  gate-paths:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
