@@ -10,7 +10,7 @@ jobs:
       - run: printf '# Changelog\n\n## [1.0.0] - 2026-01-01\n\n- first\n' > CHANGELOG.md
       - id: notes
         continue-on-error: true
-        uses: mindsers/changelog-reader-action@5ca6b859dbd794b56d53077cf5969269e676ec66 # v2.4.0
+        uses: mindsers/changelog-reader-action@1faaf50aa09d5793d9a100819973df801febfb31 # v2.4.0
         with: {version: "1.1.0", path: CHANGELOG.md, version_scheme: pep440}
       - env:
           OUTCOME: ${{ steps.notes.outcome }}
@@ -22,7 +22,7 @@ jobs:
     steps:
       - run: printf '# Changelog\n\n## [1.1.0rc1] - 2026-02-01\n\n- rc fix\n\n## [1.0.0] - 2026-01-01\n\n- first\n' > CHANGELOG.md
       - id: notes
-        uses: mindsers/changelog-reader-action@5ca6b859dbd794b56d53077cf5969269e676ec66 # v2.4.0
+        uses: mindsers/changelog-reader-action@1faaf50aa09d5793d9a100819973df801febfb31 # v2.4.0
         with: {version: "1.1.0rc1", path: CHANGELOG.md, version_scheme: pep440}
       - env:
           VER: ${{ steps.notes.outputs.version }}
