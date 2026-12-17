@@ -31,13 +31,13 @@ jobs:
         run: |
           for i in $(seq 240); do
             n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("done-"))] | length')
-            [ "$n" -ge 2 ] && echo "clients done after $((i*5))s" && break; sleep 5
+            [ "$n" -ge 1 ] && echo "clients done after $((i*5))s" && break; sleep 5
           done
 
   client:
     strategy:
       fail-fast: false
-      matrix: {os: [windows-latest, macos-latest]}
+      matrix: {os: [windows-latest]}
     runs-on: ${{ matrix.os }}
     defaults: {run: {shell: bash}}
     steps:
@@ -77,8 +77,11 @@ jobs:
             macOS) curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz | tar xz; cf=./cloudflared ;;
           esac
           $cf access tcp --hostname "$(cat cloudflared.txt)" --url 127.0.0.1:5432 > cfa.log 2>&1 &
-          sleep 5
-          uv run --no-project --with pg8000 python probe.py 127.0.0.1 5432 cloudflared-localhost
+          for i in $(seq 12); do
+            uv run --no-project --with pg8000 python probe.py 127.0.0.1 5432 "cloudflared-localhost try $i" | tee r.txt
+            grep -q ": OK" r.txt && break; sleep 5
+          done
+          tail -5 cfa.log
       - run: echo done > done.txt
         if: always()
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
