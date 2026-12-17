@@ -76,6 +76,10 @@ jobs:
             Windows) curl -sL -o cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe; cf=./cloudflared.exe ;;
             macOS) curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz | tar xz; cf=./cloudflared ;;
           esac
+          h=$(cat cloudflared.txt); t0=$SECONDS
+          until nslookup "$h" 1.1.1.1 2>/dev/null | grep -qE "Address: [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$" ; do sleep 2; [ $((SECONDS-t0)) -gt 180 ] && break; done
+          echo "DNS resolvable via 1.1.1.1 after $((SECONDS-t0))s"
+          [ "$RUNNER_OS" = Windows ] && ipconfig //flushdns >/dev/null
           $cf access tcp --hostname "$(cat cloudflared.txt)" --url 127.0.0.1:5432 > cfa.log 2>&1 &
           for i in $(seq 12); do
             uv run --no-project --with pg8000 python probe.py 127.0.0.1 5432 "cloudflared-localhost try $i" | tee r.txt
