@@ -1,7 +1,12 @@
 name: try-netprobe
 # What do runners know about their network, and can they reach each other through public
 # addresses or simultaneous UDP? Only GitHub artifacts are used as the meeting point.
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      oses:
+        description: JSON list of runner labels
+        default: '["ubuntu-latest", "windows-latest", "macos-latest"]'
 permissions: {contents: read, actions: read}
 env:
   GH_TOKEN: ${{ github.token }}
@@ -10,12 +15,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.oses) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults: {run: {shell: bash}}
     env:
       NAME: ${{ matrix.os }}
+      PEERS: ${{ inputs.oses }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
@@ -37,7 +43,7 @@ jobs:
         run: |
           for _ in $(seq 180); do
             n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("net-"))] | length')
-            [ "$n" -ge 3 ] && break; sleep 5
+            [ "$n" -ge "$(echo "$PEERS" | python3 -c "import json,sys;print(len(json.load(sys.stdin)))")" ] && break; sleep 5
           done
           mkdir -p peers
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name | startswith("net-")) | "\(.id) \(.name)"' |
@@ -59,6 +65,6 @@ jobs:
         run: |
           for _ in $(seq 120); do
             n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("done-"))] | length')
-            [ "$n" -ge 3 ] && break; sleep 5
+            [ "$n" -ge "$(echo "$PEERS" | python3 -c "import json,sys;print(len(json.load(sys.stdin)))")" ] && break; sleep 5
           done
           cat listen.log
