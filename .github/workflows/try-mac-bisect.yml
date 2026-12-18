@@ -1,0 +1,61 @@
+name: try-mac-bisect
+# A software-emulated Linux VM with Docker on Apple-Silicon runners (no hypervisor there).
+on: workflow_dispatch
+permissions: {contents: read, actions: read}
+env:
+  GH_TOKEN: ${{ github.token }}
+  LIMA: "2.3.1"
+jobs:
+  a-env-only:
+    runs-on: macos-latest
+    steps:
+      - run: sysctl kern.hv_support
+  b-steps-no-timeout:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: install qemu (bottle) and lima (prebuilt), docker cli
+        run: |
+          t=$SECONDS
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install qemu docker docker-compose
+          curl -sL "https://github.com/lima-vm/lima/releases/download/v$LIMA/lima-$LIMA-Darwin-arm64.tar.gz" | sudo tar xz -C /usr/local
+          mkdir -p ~/.docker/cli-plugins && ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          echo "RESULT tcg install took $((SECONDS-t))s"; sysctl kern.hv_support machdep.cpu.brand_string; sw_vers -productVersion
+      - name: start a docker VM with qemu (falls back to TCG without hvf)
+        timeout-minutes: 30
+        run: |
+          t=$SECONDS
+          limactl start --tty=false --name=docker --vm-type=qemu --cpus=3 --memory=6 template:docker 2>&1 | tail -15
+          echo "RESULT tcg VM start took $((SECONDS-t))s"
+          ps aux | grep -o "qemu-system[^ ]* .*-accel [a-z]*" | grep -o "\-accel [a-z]*" | head -1
+          echo "DOCKER_HOST=unix://$HOME/.lima/docker/sock/docker.sock" >> "$GITHUB_ENV"
+      - name: the three cases
+        run: .github/three-cases.sh tcg
+
+  c-exact:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: install qemu (bottle) and lima (prebuilt), docker cli
+        run: |
+          t=$SECONDS
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install qemu docker docker-compose
+          curl -sL "https://github.com/lima-vm/lima/releases/download/v$LIMA/lima-$LIMA-Darwin-arm64.tar.gz" | sudo tar xz -C /usr/local
+          mkdir -p ~/.docker/cli-plugins && ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          echo "RESULT tcg install took $((SECONDS-t))s"; sysctl kern.hv_support machdep.cpu.brand_string; sw_vers -productVersion
+      - name: start a docker VM with qemu (falls back to TCG without hvf)
+        timeout-minutes: 30
+        run: |
+          t=$SECONDS
+          limactl start --tty=false --name=docker --vm-type=qemu --cpus=3 --memory=6 template:docker 2>&1 | tail -15
+          echo "RESULT tcg VM start took $((SECONDS-t))s"
+          ps aux | grep -o "qemu-system[^ ]* .*-accel [a-z]*" | grep -o "\-accel [a-z]*" | head -1
+          echo "DOCKER_HOST=unix://$HOME/.lima/docker/sock/docker.sock" >> "$GITHUB_ENV"
+      - name: the three cases
+        run: .github/three-cases.sh tcg
+
