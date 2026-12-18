@@ -1,0 +1,13 @@
+name: try-mac-queue
+on: workflow_dispatch
+permissions: {}
+jobs:
+  plain:
+    runs-on: macos-latest
+    steps:
+      - run: sysctl machdep.cpu.brand_string kern.hv_support
+  with-timeout:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - run: sysctl machdep.cpu.brand_string kern.hv_support
