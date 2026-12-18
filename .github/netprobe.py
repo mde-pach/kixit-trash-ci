@@ -57,6 +57,12 @@ def discover(name: str, out: str) -> None:
     aws_ip = info["aws_public_ipv4"]
     if isinstance(aws_ip, str) and aws_ip and not aws_ip.startswith("ERR") and "<" not in aws_ip:
         public.append(aws_ip.strip())
+    try:
+        lb = json.loads(str(info["azure_lb"]))["loadbalancer"]["outboundRules"]
+        info["public_egress"] = lb[0]["frontendIpAddress"]
+    except Exception:  # noqa: BLE001
+        info["public_egress"] = public[0] if public else ""
+    public += [str(info["public_egress"])] if info["public_egress"] and info["public_egress"] not in public else []
     info["public"] = public
     print(json.dumps({k: v for k, v in info.items() if k not in ("ifaces", "routes")}, indent=1)[:6000])
     print("---- interfaces\n" + str(info["ifaces"]) + "\n---- routes\n" + str(info["routes"]))

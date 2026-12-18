@@ -24,7 +24,7 @@ jobs:
       - name: open the firewall (Windows, macOS)
         run: |
           case "$RUNNER_OS" in
-            Windows) powershell -Command "New-NetFirewallRule -DisplayName probe-in -Direction Inbound -Protocol TCP -LocalPort 47000 -Action Allow | Out-Null; New-NetFirewallRule -DisplayName probe-udp -Direction Inbound -Protocol UDP -LocalPort 47001-47002 -Action Allow | Out-Null; New-NetFirewallRule -DisplayName probe-icmp -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow | Out-Null" ;;
+            Windows) powershell -Command "New-NetFirewallRule -DisplayName probe-in -Direction Inbound -Protocol TCP -LocalPort 47000 -Action Allow | Out-Null; New-NetFirewallRule -DisplayName probe-udp -Direction Inbound -Protocol UDP -LocalPort 47001-47003 -Action Allow | Out-Null; New-NetFirewallRule -DisplayName probe-icmp -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow | Out-Null" ;;
             macOS) sudo /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate || true ;;
           esac
       - name: discover
@@ -46,6 +46,8 @@ jobs:
               gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip && uv run --no-project python -m zipfile -e a.zip peers/
             done
           ls peers
+      - name: sweep every port of each peer (no reflector)
+        run: uv run --no-project python .github/sweep.py "$NAME" 120 peers/*.json
       - name: simultaneous UDP towards public addresses (90 s, all runners overlap)
         run: uv run --no-project python .github/netprobe.py punch "$NAME" 90 peers/*.json
       - name: ping / TCP / UDP to every peer address
