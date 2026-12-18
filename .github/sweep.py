@@ -17,6 +17,23 @@ name, seconds, files = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 peers = {json.load(open(p))["name"]: json.load(open(p))["public_egress"] for p in files}
 print(f"sweeping {peers}", flush=True)
 
+# A peer without a known public IP (macOS: no cloud metadata) is looked for among GitHub's published
+# egress ranges for that runner type, on a window of ports around our own (NATs that keep or nearly
+# keep the source port). Ranges come from `gh api meta` (file in SWEEP_CANDIDATES).
+WINDOW = int(os.environ.get("SWEEP_WINDOW", "64"))
+candidates: list[str] = json.load(open(os.environ["SWEEP_CANDIDATES"])) if os.environ.get("SWEEP_CANDIDATES") else []
+
+
+def targets(peer: str, ip: str) -> list[tuple[str, int]]:
+    if ip:
+        return [(ip, port) for port in range(1024, 65536)]
+    return [(c, port) for port in range(PORT - WINDOW, PORT + WINDOW + 1) for c in candidates]
+
+
+plan = {peer: targets(peer, ip) for peer, ip in peers.items()}
+print({peer: len(t) for peer, t in plan.items()}, "packets per sweep", flush=True)
+unknown_ok = set(candidates)
+
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 22)
 s.bind(("0.0.0.0", PORT))
@@ -37,7 +54,11 @@ def drain() -> None:
             return
         except OSError:
             return
-        peer = by_ip.get(addr[0], addr[0])
+        peer = by_ip.get(addr[0]) or (data.decode(errors="replace").removeprefix("hello from ").strip() if data.startswith(b"hello from ") else addr[0])
+        if peer in peers and not peers[peer]:
+            peers[peer] = addr[0]
+            by_ip[addr[0]] = peer
+            print(f"RESULT {name}: learned {peer} is {addr[0]}:{addr[1]} (we listen on {PORT})", flush=True)
         if data.startswith(b"ping "):
             s.sendto(b"pong " + data[5:], addr)
         if peer not in found and not data.startswith(b"pong"):
@@ -46,16 +67,18 @@ def drain() -> None:
 
 
 while time.monotonic() - start < seconds and len(found) < len(peers):
-    for peer, ip in peers.items():
+    for peer in list(peers):
         if peer in found:
             continue
-        for port in range(1024, 65536):
+        for i, target in enumerate(plan[peer]):
             try:
-                s.sendto(hello, (ip, port))
+                s.sendto(hello, target)
             except (BlockingIOError, OSError):
                 time.sleep(0.001)
-            if port % 2048 == 0:
+            if i % 2048 == 0:
                 drain()
+                if peer in found:
+                    break
     sweeps += 1
     drain()
 for peer, addr in found.items():  # keep the mapping alive and confirm both ways

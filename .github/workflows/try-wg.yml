@@ -69,8 +69,12 @@ jobs:
             done
           ls peers
       - name: punch (port sweep on the WireGuard port)
-        env: {SWEEP_PORT: "51820", SWEEP_OUT: endpoints.json, SWEEP_RTT: "0"}
-        run: uv run --no-project python .github/sweep.py "$NAME" 120 peers/*.json
+        env: {SWEEP_PORT: "51820", SWEEP_OUT: endpoints.json, SWEEP_RTT: "0", SWEEP_CANDIDATES: macos-egress.json}
+        run: |
+          # GitHub's published egress ranges for macOS runners, for peers without cloud metadata
+          gh api meta --jq '.actions_macos' > ranges.json
+          uv run --no-project python -c "import ipaddress,json;print(json.dumps([str(a) for n in json.load(open('ranges.json')) for a in ipaddress.ip_network(n)]))" > macos-egress.json
+          uv run --no-project python .github/sweep.py "$NAME" 150 peers/*.json
       - name: bring WireGuard up on the punched port
         run: |
           uv run --no-project python .github/wg-peers.py me.json endpoints.json wg0.conf peers/*.json
