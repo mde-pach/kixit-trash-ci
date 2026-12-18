@@ -1,0 +1,34 @@
+name: try-mac-colima
+# Colima (Lima + QEMU) on Apple-Silicon runners: no hypervisor, so stock Lima >= 2.3 falls back
+# to pure emulation (TCG). Colima's VM image ships Docker, so nothing installs inside the VM.
+on: workflow_dispatch
+permissions: {contents: read}
+jobs:
+  colima:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: tools (qemu, lima, colima, docker cli)
+        run: |
+          t=$SECONDS
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install qemu lima colima docker docker-compose
+          mkdir -p ~/.docker/cli-plugins && ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          limactl --version; colima version | head -2
+          echo "RESULT tools took $((SECONDS-t))s"
+      - name: start colima (emulated VM, docker inside)
+        run: |
+          t=$SECONDS
+          colima start --arch aarch64 --vm-type qemu --cpu 3 --memory 6 --disk 30 2>&1 | tail -20
+          echo "RESULT colima start took $((SECONDS-t))s"
+          pgrep -fl qemu-system | grep -oE "accel[= ][a-z,=0-9-]+" | head -2
+          docker version --format 'client {{.Client.Os}} -> server {{.Server.Os}}/{{.Server.Arch}}'
+      - name: the three cases
+        env:
+          TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE: /var/run/docker.sock
+          TESTCONTAINERS_HOST_OVERRIDE: 127.0.0.1
+        run: |
+          export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
+          .github/three-cases.sh colima
