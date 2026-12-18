@@ -73,11 +73,11 @@ jobs:
           t=$SECONDS
           case "$RUNNER_OS" in
             Linux)
-              sudo ip link add wg0 type wireguard && sudo wg setconf wg0 wg0.conf
+              sudo ip link add wg0 type wireguard && cat wg0.conf | sudo wg setconf wg0 /dev/stdin
               sudo ip addr add "$me/24" dev wg0 && sudo ip link set wg0 up ;;
             macOS)
               sudo env WG_TUN_NAME_FILE="$PWD/tun" wireguard-go utun && sleep 1 && tun=$(cat tun)
-              sudo wg setconf "$tun" wg0.conf
+              cat wg0.conf | sudo wg setconf "$tun" /dev/stdin
               sudo ifconfig "$tun" inet "$me" 10.99.0.1 up && sudo route -q -n add -net 10.99.0.0/24 -interface "$tun" ;;
             Windows)
               { echo "[Interface]"; echo "Address = $me/24"; tail -n +2 wg0.conf; } > wg-win.conf
