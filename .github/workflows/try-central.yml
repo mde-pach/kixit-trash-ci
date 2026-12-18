@@ -3,7 +3,7 @@ on: workflow_dispatch
 permissions: {contents: read}
 jobs:
   central:
-    uses: mde-pach/kixit-trash-lib/.github/workflows/rw-probe.yml@887112802835ad13cbea3fe9bc1216613d19d5f9 # v0.1.0
+    uses: mde-pach/kixit-trash-lib/.github/workflows/rw-probe.yml@c3d2bb5f41f09f5b6fed438a2e364308b7240d5e # v0.2.0
   changelog-missing:
     runs-on: ubuntu-latest
     steps:
