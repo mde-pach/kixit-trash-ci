@@ -29,8 +29,9 @@ jobs:
           t0=$SECONDS
           sudo mkdir -p /etc/systemd/system/docker.service.d
           printf '[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H fd:// -H tcp://127.0.0.1:2375 --containerd=/run/containerd/containerd.sock\n' | sudo tee /etc/systemd/system/docker.service.d/tcp.conf
-          sudo systemctl daemon-reload && sudo systemctl restart docker
+          # docker reads the ephemeral range when it starts: narrow it first
           sudo sysctl -w net.ipv4.ip_local_port_range="$RANGE_LO $RANGE_HI"
+          sudo systemctl daemon-reload && sudo systemctl restart docker
           curl -s http://127.0.0.1:2375/version | head -c 120; echo
           echo "TIMING docker-tcp $((SECONDS-t0))s"
       - name: services (compose file + declared container)
@@ -71,6 +72,7 @@ jobs:
             done <<< "$arts"
             done_count=$(echo "$arts" | grep -c ' done-' || true)
             [ "$done_count" -ge "$want" ] && echo "clients done after $((i*5))s" && break
+            [ $((i % 6)) -eq 0 ] && docker ps --format 'PORTS {{.Names}} {{.Ports}}'
             sleep 5
           done
           tail -3 cf.log
