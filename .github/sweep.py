@@ -3,15 +3,16 @@ IP (learned from the cloud metadata service). With independent mapping, the sock
 the same for every destination, so once both sides have swept, packets meet. The first packet that
 arrives reveals the peer's real port; then measure the round trip on that path.
 
-python sweep.py <name> <seconds> <peer.json>...
+python sweep.py <name> <seconds> <peer.json>...    (env SWEEP_PORT, SWEEP_OUT, SWEEP_RTT=0)
 """
 
 import json
+import os
 import socket
 import sys
 import time
 
-PORT = 47003
+PORT = int(os.environ.get("SWEEP_PORT", "47003"))
 name, seconds, files = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 peers = {json.load(open(p))["name"]: json.load(open(p))["public_egress"] for p in files}
 print(f"sweeping {peers}", flush=True)
@@ -61,8 +62,10 @@ for peer, addr in found.items():  # keep the mapping alive and confirm both ways
     for _ in range(20):
         s.sendto(hello, addr)
 
+if os.environ.get("SWEEP_OUT"):  # hand the endpoints over (e.g. to WireGuard) and stop
+    json.dump({p: f"{a[0]}:{a[1]}" for p, a in found.items()}, open(os.environ["SWEEP_OUT"], "w"))
 # answer pings for a while, and measure our own
-t_end = time.monotonic() + 40
+t_end = time.monotonic() + (40 if os.environ.get("SWEEP_RTT", "1") == "1" else 0)
 rtts: dict[str, list[float]] = {p: [] for p in found}
 seq = 0
 while time.monotonic() < t_end:
