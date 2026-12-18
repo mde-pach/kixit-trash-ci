@@ -60,7 +60,12 @@ jobs:
             while read -r id art; do
               [ "$art" = "net-$NAME" ] && continue
               if [ "$RUNNER_OS" != Linux ] && [ "$art" != net-ubuntu-latest ]; then continue; fi
-              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip && uv run --no-project python -m zipfile -e a.zip peers/
+              # an artifact can be listed a moment before its file is stored: retry
+              for _ in $(seq 20); do
+                gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > a.zip 2>/dev/null \
+                  && uv run --no-project python -m zipfile -e a.zip peers/ 2>/dev/null && break
+                sleep 3
+              done
             done
           ls peers
       - name: punch (port sweep on the WireGuard port)
@@ -73,7 +78,7 @@ jobs:
           t=$SECONDS
           case "$RUNNER_OS" in
             Linux)
-              sudo ip link add wg0 type wireguard && cat wg0.conf | sudo wg setconf wg0 /dev/stdin
+              sudo ip link add wg0 type wireguard && sudo install -D -m 600 wg0.conf /etc/wireguard/wg0.conf && sudo wg setconf wg0 /etc/wireguard/wg0.conf
               sudo ip addr add "$me/24" dev wg0 && sudo ip link set wg0 up ;;
             macOS)
               sudo env WG_TUN_NAME_FILE="$PWD/tun" wireguard-go utun && sleep 1 && tun=$(cat tun)
