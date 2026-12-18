@@ -42,7 +42,13 @@ jobs:
           wg genkey > wg.key && wg pubkey < wg.key > wg.pub
           mkdir pub
           uv run --no-project python .github/netprobe.py discover "$NAME" me.json >/dev/null
-          uv run --no-project python -c "import json;d=json.load(open('me.json'));d['wg_pub']=open('wg.pub').read().strip();json.dump({k:d[k] for k in ('name','private','public','public_egress','wg_pub')},open('pub/net-$NAME.json','w'));print(d['public_egress'])"
+          # no cloud metadata on macOS: publish the subnet of the first public hop instead
+          hop=""
+          if [ "$RUNNER_OS" = macOS ]; then
+            hop=$(traceroute -n -m 4 -w 1 -q 1 140.82.112.3 2>/dev/null | awk '$2 ~ /^[0-9.]+$/ && $2 !~ /^(10|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\./ {print $2; exit}')
+            echo "first public hop: $hop"
+          fi
+          HOP="$hop" uv run --no-project python -c "import json,os;d=json.load(open('me.json'));d['wg_pub']=open('wg.pub').read().strip();d['near']=os.environ['HOP'];json.dump({k:d[k] for k in ('name','private','public','public_egress','wg_pub','near')},open('pub/net-$NAME.json','w'));print(d['public_egress'], d['near'])"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "net-${{ matrix.os }}", path: pub/}
       - name: hub starts the stack meanwhile
@@ -69,11 +75,15 @@ jobs:
             done
           ls peers
       - name: punch (port sweep on the WireGuard port)
-        env: {SWEEP_PORT: "51820", SWEEP_OUT: endpoints.json, SWEEP_RTT: "0", SWEEP_CANDIDATES: macos-egress.json}
+        env: {SWEEP_PORT: "51820", SWEEP_OUT: endpoints.json, SWEEP_RTT: "0", SWEEP_CANDIDATES: macos-egress.json, SWEEP_WINDOW: "16"}
         run: |
           # GitHub's published egress ranges for macOS runners, for peers without cloud metadata
-          gh api meta --jq '.actions_macos' > ranges.json
-          uv run --no-project python -c "import ipaddress,json;print(json.dumps([str(a) for n in json.load(open('ranges.json')) for a in ipaddress.ip_network(n)]))" > macos-egress.json
+          # candidates for a peer without metadata: the /22 around its first public hop
+          uv run --no-project python -c "
+          import glob, ipaddress, json
+          near = [json.load(open(f)).get('near') for f in glob.glob('peers/*.json')]
+          print(json.dumps([str(a) for h in near if h for a in ipaddress.ip_network(h + '/22', strict=False)]))" > macos-egress.json
+          echo "candidates: $(uv run --no-project python -c "import json;print(len(json.load(open('macos-egress.json'))))")"
           uv run --no-project python .github/sweep.py "$NAME" 150 peers/*.json
       - name: bring WireGuard up on the punched port
         run: |
