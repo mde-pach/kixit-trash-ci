@@ -1,0 +1,163 @@
+name: try-shared-services
+# Services (compose, declared container, Testcontainers' Docker) run on one Linux runner.
+# macOS and Windows jobs reach them through one SSH connection carried by a Cloudflare quick
+# tunnel, so their tests see localhost ports and a Docker engine exactly like on Linux.
+on:
+  workflow_dispatch:
+    inputs:
+      clients:
+        description: JSON list of client runners
+        default: '["macos-latest", "windows-latest"]'
+permissions: {contents: read, actions: read}
+env:
+  GH_TOKEN: ${{ github.token }}
+  RANGE_LO: "40000"
+  RANGE_HI: "40199"
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: cloudflared
+        run: |
+          t0=$SECONDS
+          curl -sL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 && chmod +x cloudflared
+          echo "TIMING cloudflared-download $((SECONDS-t0))s"
+      - name: docker API on 127.0.0.1:2375, container ports from a known range
+        run: |
+          t0=$SECONDS
+          sudo mkdir -p /etc/systemd/system/docker.service.d
+          printf '[Service]\nExecStart=\nExecStart=/usr/bin/dockerd -H fd:// -H tcp://127.0.0.1:2375 --containerd=/run/containerd/containerd.sock\n' | sudo tee /etc/systemd/system/docker.service.d/tcp.conf
+          sudo systemctl daemon-reload && sudo systemctl restart docker
+          sudo sysctl -w net.ipv4.ip_local_port_range="$RANGE_LO $RANGE_HI"
+          curl -s http://127.0.0.1:2375/version | head -c 120; echo
+          echo "TIMING docker-tcp $((SECONDS-t0))s"
+      - name: services (compose file + declared container)
+        run: |
+          t0=$SECONDS
+          docker compose -f compose.yaml up -d --wait
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=pw postgres:17
+          until docker exec pg pg_isready -q; do sleep 1; done
+          docker ps --format '{{.Names}} {{.Ports}}'
+          echo "TIMING services $((SECONDS-t0))s"
+      - name: sshd + tunnel
+        run: |
+          t0=$SECONDS
+          command -v sshd || ls /usr/sbin/sshd || (sudo apt-get install -y -q openssh-server >/dev/null)
+          sudo systemctl start ssh || sudo systemctl start ssh.socket
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+          nohup ./cloudflared tunnel --no-autoupdate --url tcp://localhost:22 > cf.log 2>&1 &
+          for _ in $(seq 60); do h=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' cf.log | head -1); [ -n "$h" ] && break; sleep 1; done
+          echo "${h#https://}" > endpoint.txt; whoami > user.txt; cat endpoint.txt user.txt
+          echo "TIMING sshd+tunnel $((SECONDS-t0))s"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: endpoint, path: "*.txt"}
+      - name: authorize client keys as they appear, stay up until clients are done (max 25 min)
+        env:
+          CLIENTS: ${{ inputs.clients }}
+        run: |
+          want=$(echo "$CLIENTS" | python3 -c "import json,sys; print(len(json.load(sys.stdin)))")
+          seen=""
+          for i in $(seq 300); do
+            arts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | "\(.id) \(.name)"')
+            while read -r id name; do
+              case "$name" in key-*)
+                case " $seen " in *" $id "*) ;; *)
+                  gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > k.zip && python3 -m zipfile -e k.zip k/ && cat k/*.pub >> ~/.ssh/authorized_keys && rm -rf k k.zip
+                  seen="$seen $id"; echo "authorized $name after $((i*5))s" ;;
+                esac ;;
+              esac
+            done <<< "$arts"
+            done_count=$(echo "$arts" | grep -c ' done-' || true)
+            [ "$done_count" -ge "$want" ] && echo "clients done after $((i*5))s" && break
+            sleep 5
+          done
+          tail -3 cf.log
+
+  client:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.clients) }}
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: {enable-cache: false}
+      - name: key pair, publish the public half
+        run: |
+          echo "JOB_START $(date +%s)" ; echo "T0=$(date +%s)" >> "$GITHUB_ENV"
+          mkdir -p pub && ssh-keygen -q -t ed25519 -N "" -f ./id && cp id.pub pub/id.pub
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: {name: "key-${{ matrix.os }}", path: pub/id.pub}
+      - name: cloudflared client
+        run: |
+          case "$RUNNER_OS" in
+            Windows) curl -sL -o cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe ;;
+            macOS) curl -sL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz | tar xz ;;
+          esac
+      - name: endpoint from the host job, pinned to a Cloudflare edge IP (no DNS wait)
+        run: |
+          for _ in $(seq 120); do
+            id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name=="endpoint") | .id')
+            [ -n "$id" ] && break; sleep 3
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > e.zip && uv run --no-project python -m zipfile -e e.zip . && cat endpoint.txt
+          ip=$(uv run --no-project python -c "import socket; print(socket.gethostbyname('api.trycloudflare.com'))")
+          line="$ip $(cat endpoint.txt)"
+          if [ "$RUNNER_OS" = Windows ]; then echo "$line" >> /c/Windows/System32/drivers/etc/hosts; else echo "$line" | sudo tee -a /etc/hosts; fi
+          echo "pinned: $line"
+      - name: ssh through the tunnel, forward services + docker API + container port range
+        run: |
+          cf=./cloudflared; [ "$RUNNER_OS" = Windows ] && cf=./cloudflared.exe
+          $cf access tcp --hostname "$(cat endpoint.txt)" --url 127.0.0.1:2222 > cfa.log 2>&1 &
+          forwards="-L 2375:127.0.0.1:2375 -L 5432:127.0.0.1:5432 -L 6379:127.0.0.1:6379"
+          for p in $(seq "$RANGE_LO" "$RANGE_HI"); do forwards="$forwards -L $p:127.0.0.1:$p"; done
+          opts="-i ./id -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes"
+          t0=$SECONDS
+          for _ in $(seq 60); do ssh $opts "$(cat user.txt)@127.0.0.1" true 2>/dev/null && break; sleep 3; done
+          echo "TIMING ssh-ready $((SECONDS-t0))s (job age $(( $(date +%s) - T0 ))s)"
+          # shellcheck disable=SC2086
+          nohup ssh -N $opts $forwards "$(cat user.txt)@127.0.0.1" > ssh.log 2>&1 &
+          sleep 5; cat ssh.log
+      - name: declared service (postgres on localhost:5432)
+        run: |
+          uv run --no-project --with pg8000 python - <<'EOF'
+          import time, pg8000.native
+          t = time.monotonic(); c = pg8000.native.Connection("postgres", password="pw", host="127.0.0.1", port=5432, timeout=10)
+          c.run("select 1"); t1 = time.monotonic(); [c.run("select 1") for _ in range(50)]
+          print(f"RESULT declared-postgres OK connect={t1-t:.2f}s query-rtt={(time.monotonic()-t1)/50*1000:.1f}ms")
+          EOF
+      - name: compose service (redis on localhost:6379)
+        run: |
+          uv run --no-project python - <<'EOF'
+          import socket, time
+          s = socket.create_connection(("127.0.0.1", 6379), timeout=10); t = time.monotonic()
+          for _ in range(50):
+              s.sendall(b"PING\r\n"); assert s.recv(16).startswith(b"+PONG")
+          print(f"RESULT compose-redis OK ping-rtt={(time.monotonic()-t)/50*1000:.1f}ms")
+          EOF
+      - name: Testcontainers driving the Linux docker
+        env:
+          DOCKER_HOST: tcp://127.0.0.1:2375
+          TESTCONTAINERS_HOST_OVERRIDE: 127.0.0.1
+        run: |
+          uv run --no-project --with "testcontainers[postgres]" --with psycopg2-binary --with sqlalchemy python - <<'EOF'
+          import time, sqlalchemy
+          from testcontainers.postgres import PostgresContainer
+          t = time.monotonic()
+          with PostgresContainer("postgres:17") as pg:
+              url = pg.get_connection_url()
+              with sqlalchemy.create_engine(url).connect() as c:
+                  v = c.execute(sqlalchemy.text("select version()")).scalar()
+              print(f"RESULT testcontainers OK {url.split('@')[1]} {v.split(',')[0]} total={time.monotonic()-t:.1f}s")
+          EOF
+      - name: summary
+        if: always()
+        run: echo "TIMING client-total $(( $(date +%s) - T0 ))s"; tail -5 cfa.log 2>/dev/null || true
+      - run: echo done > done.txt
+        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: "done-${{ matrix.os }}", path: done.txt}
