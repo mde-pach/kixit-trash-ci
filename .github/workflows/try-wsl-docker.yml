@@ -60,3 +60,27 @@ jobs:
           print(f"RESULT testcontainers: OK {v} url-host={url.split('@')[1].split('/')[0]} in {time.monotonic()-t:.1f}s")
           EOF
           uv run --no-project --with 'testcontainers[postgres]' --with psycopg2-binary --with sqlalchemy python tc.py
+      - name: 5a - compose bind mount, plain (expected to fail, the engine gets a Windows path)
+        shell: bash
+        continue-on-error: true
+        run: |
+          if docker compose -f .github/bind/compose.yaml up -d --wait; then
+            uv run --no-project --with pg8000 python -c "import os,pg8000.native as p; c=p.Connection('postgres',password='pw',host='localhost',port=5433); print('RESULT bind plain:', c.run('select v from seeded'))" || echo "RESULT bind plain: FAIL file not seen"
+          else echo "RESULT bind plain: FAIL compose up"; fi
+          docker compose -f .github/bind/compose.yaml down -v >/dev/null 2>&1 || true
+      - name: 5b - make Windows paths valid in the engine (/d -> /mnt/d)
+        shell: pwsh
+        run: |
+          Import-Module $Env:WSL_TOOLS_MODULE_PATH
+          Invoke-Wsl -CheckExitCode -Command "for d in /mnt/?; do l=/`${d#/mnt/}; mkdir -p `$l && mount --bind `$d `$l; done; ls /d/a | head -3"
+          "COMPOSE_CONVERT_WINDOWS_PATHS=1" | Out-File -Append $Env:GITHUB_ENV
+      - name: 5c - compose bind mount, with the path trick
+        shell: bash
+        run: |
+          t=$SECONDS
+          if docker compose -f .github/bind/compose.yaml up -d --wait; then
+            uv run --no-project --with pg8000 python -c "import pg8000.native as p; c=p.Connection('postgres',password='pw',host='localhost',port=5433); print('RESULT bind trick:', c.run('select v from seeded'))" || echo "RESULT bind trick: FAIL file not seen"
+          else echo "RESULT bind trick: FAIL compose up"; fi
+          docker compose -f .github/bind/compose.yaml down >/dev/null 2>&1
+          echo "RESULT bind took $((SECONDS-t))s"
+          docker run --rm -v "$PWD/.github/bind:/x:ro" alpine cat /x/init.sql && echo "RESULT docker run -v: OK"
