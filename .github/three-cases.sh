@@ -38,3 +38,12 @@ with PostgresContainer("postgres:17") as pg:
 print(f"RESULT testcontainers: OK {v} in {time.monotonic()-t:.1f}s")
 EOF
 echo "RESULT $tag testcontainers step took $((SECONDS-t))s"
+
+t=$SECONDS
+if docker compose -f .github/bind/compose.yaml up -d --wait; then
+  uv run --no-project --with pg8000 python -c "import pg8000.native as p; c=p.Connection('postgres',password='pw',host='localhost',port=5433); print('RESULT bind mount:', c.run('select v from seeded'))" || echo "RESULT bind mount: FAIL (file not seen in the VM)"
+else
+  echo "RESULT bind mount: FAIL compose up"
+fi
+docker compose -f .github/bind/compose.yaml down >/dev/null 2>&1
+echo "RESULT $tag bind step took $((SECONDS-t))s"
