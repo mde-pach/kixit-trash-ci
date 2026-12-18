@@ -1,0 +1,62 @@
+name: try-mac-resume
+# Resume instead of boot: the warm job saves the running VM (memory included) as a QEMU snapshot;
+# the reuse job starts QEMU straight into it with -loadvm, so the guest never boots.
+on: workflow_dispatch
+permissions: {contents: read}
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  LIMA_HOME: /Users/runner/.colima/_lima
+jobs:
+  warm:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - name: tools
+        run: brew install qemu lima colima docker
+      - name: start, pull, snapshot the running VM, stop
+        run: |
+          t=$SECONDS; colima start --arch aarch64 --vm-type qemu --cpu 3 --memory 4 --disk 30; echo "RESULT warm start $((SECONDS-t))s"
+          for i in postgres:17 redis:7 testcontainers/ryuk:0.11.0; do docker pull -q "$i"; done
+          for f in "$LIMA_HOME"/colima/disk "$LIMA_HOME"/_disks/colima/datadisk; do qemu-img info "$f" | grep -E "image:|file format|virtual size|disk size"; done
+          t=$SECONDS; limactl snapshot create colima --tag warm; echo "RESULT savevm $((SECONDS-t))s"
+          limactl snapshot list colima
+          colima stop --force
+          du -sh ~/.colima
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.colima
+          key: colima-resume-${{ github.run_id }}
+
+  reuse:
+    needs: warm
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: tools
+        run: |
+          brew install qemu lima colima docker docker-compose
+          mkdir -p ~/.docker/cli-plugins && ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.colima
+          key: colima-resume-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: resume the saved VM
+        env:
+          QEMU_SYSTEM_AARCH64: qemu-system-aarch64 -loadvm warm
+        run: |
+          t=$SECONDS
+          colima start 2>&1 | tail -8
+          echo "RESULT resumed start $((SECONDS-t))s"
+          docker info --format 'containers={{.Containers}} images={{.Images}} server={{.OSType}}/{{.Architecture}}'
+      - name: the three cases
+        env:
+          TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE: /var/run/docker.sock
+          TESTCONTAINERS_HOST_OVERRIDE: 127.0.0.1
+        run: |
+          export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
+          .github/three-cases.sh resumed
