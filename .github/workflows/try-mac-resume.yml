@@ -29,6 +29,11 @@ jobs:
         run: |
           t=$SECONDS; colima start; echo "RESULT second boot $((SECONDS-t))s"
           docker images --format '{{.Repository}}:{{.Tag}}'
+          # after a resume the guest never asks for its address again; keep renewing so Lima's
+          # network (user-v2) sees the lease within a second
+          colima ssh -- sh -c 'ls /sys/class/net; networkctl list 2>&1 | head -5'
+          colima ssh -- sudo systemd-run --unit=kixit-renew /bin/sh -c 'while sleep 1; do for i in $(ls /sys/class/net | grep -v "^lo$\|docker\|veth\|br-"); do networkctl renew "$i" >/dev/null 2>&1; done; done'
+          sleep 3; colima ssh -- systemctl is-active kixit-renew
           t=$SECONDS; limactl snapshot create colima --tag warm; echo "RESULT savevm $((SECONDS-t))s"
           limactl snapshot list colima
           pkill -9 -f qemu-system-aarch64 || true; pkill -f "limactl hostagent" || true; sleep 2
