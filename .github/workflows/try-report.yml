@@ -18,3 +18,10 @@ jobs:
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input body.json --jq '"patched: \(.name) \(.output.title)"'
       - name: same content as job summary, for comparison
         run: cat .github/report-sample.md >> "$GITHUB_STEP_SUMMARY"
+      - name: a separate check run with the same content
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -n --rawfile s .github/report-sample.md --arg sha "$GITHUB_SHA" \
+            '{name: "report (separate)", head_sha: $sha, status: "completed", conclusion: "failure", output: {title: "1 of 4 stages failed", summary: $s}}' > sep.json
+          gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input sep.json --jq '"separate: \(.id) \(.html_url)"'
