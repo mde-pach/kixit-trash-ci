@@ -1,0 +1,21 @@
+name: try-report-variants
+on: workflow_dispatch
+permissions: {}
+jobs:
+  variants:
+    runs-on: ubuntu-latest
+    permissions: {checks: write, contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: .github/report-variants, sparse-checkout-cone-mode: false}
+      - name: one check run per style, plus the job summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in .github/report-variants/*.md; do
+            name=$(basename "$f" .md)
+            jq -n --rawfile s "$f" --arg sha "$GITHUB_SHA" --arg n "style $name" \
+              '{name: $n, head_sha: $sha, status: "completed", conclusion: "neutral", output: {title: $n, summary: $s}}' > body.json
+            gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input body.json --jq '"\(.name) \(.html_url)"'
+            { cat "$f"; echo; echo "---"; } >> "$GITHUB_STEP_SUMMARY"
+          done
