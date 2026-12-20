@@ -1,0 +1,20 @@
+name: try-report
+on: workflow_dispatch
+permissions: {}
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    permissions: {checks: write, contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, sparse-checkout: .github/report-sample.md, sparse-checkout-cone-mode: false}
+      - name: write the report into this job's own check run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ job.check_run_id }}
+        run: |
+          echo "own check run: $RUN_ID"
+          jq -n --rawfile s .github/report-sample.md '{output: {title: "1 of 4 stages failed", summary: $s}}' > body.json
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/check-runs/$RUN_ID" --input body.json --jq '"patched: \(.name) \(.output.title)"'
+      - name: same content as job summary, for comparison
+        run: cat .github/report-sample.md >> "$GITHUB_STEP_SUMMARY"
