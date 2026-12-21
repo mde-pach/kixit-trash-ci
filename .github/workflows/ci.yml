@@ -2,10 +2,39 @@ name: ci
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: ['main']
+  merge_group:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      pythons:
+        description: JSON list of Python versions to test instead of the classifiers' ones
+        type: string
+        default: ""
+
 permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ inputs.pythons }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  gate:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "event=${{ github.event_name }} sha=${{ github.sha }} ref=${{ github.ref }}"
+  checks:
+    uses: mde-pach/kixit/.github/workflows/python-checks.yml@083e01ba12c77f2c214cea95ef090fb1a8ac85ed # v0.2.1
+    permissions: {contents: read}
+    with:
+      pythons: ${{ inputs.pythons }}
+
+  build:
+    uses: mde-pach/kixit/.github/workflows/python-build.yml@083e01ba12c77f2c214cea95ef090fb1a8ac85ed # v0.2.1
+    permissions: {contents: read}
+
+  # the check to require on the default branch: it fails when any job above failed
+  report:
+    if: ${{ !cancelled() }}
+    needs: [checks, build]
+    uses: mde-pach/kixit/.github/workflows/python-report.yml@083e01ba12c77f2c214cea95ef090fb1a8ac85ed # v0.2.1
+    # pull-requests: write is for the report's comment on the PR
+    permissions: {contents: read, actions: read, pull-requests: write}
+

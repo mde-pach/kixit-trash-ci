@@ -1,8 +1,0 @@
-# A service that reads a file from the repository through a bind mount.
-services:
-  db:
-    image: postgres:17
-    environment: {POSTGRES_PASSWORD: pw}
-    ports: ["5433:5432"]
-    volumes: ["./init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
-    healthcheck: {test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 60}

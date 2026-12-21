@@ -1,9 +1,0 @@
-name: try-containers
-on: workflow_dispatch
-permissions: {contents: read}
-jobs:
-  call:
-    uses: ./.github/workflows/rw-containers.yml
-    with:
-      services: '{"redis": {"image": "redis:7", "ports": ["6379:6379"], "options": "--health-cmd \"redis-cli ping\" --health-interval 2s --health-timeout 2s --health-retries 10"}}'
-      container: python:3.13-slim
